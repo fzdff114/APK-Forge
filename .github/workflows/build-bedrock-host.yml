@@ -29,6 +29,21 @@ jobs:
           submodules: recursive
           fetch-depth: 0
 
+      - name: Patch Android pthread compatibility
+        working-directory: third-party/libdatachannel-java
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          source = Path("jni/src/init.cpp")
+          content = source.read_text()
+          old = "#if defined(__linux__) && !defined(__GLIBC__)"
+          new = "#if defined(__linux__) && !defined(__GLIBC__) && !defined(__ANDROID__)"
+          assert old in content, "Expected musl-only pthread block not found"
+          source.write_text(content.replace(old, new))
+          PY
+          grep -n "MIN_THREAD_STACK_SIZE\\|__ANDROID__" jni/src/init.cpp
+
       - name: Set up Java
         uses: actions/setup-java@v4
         with:

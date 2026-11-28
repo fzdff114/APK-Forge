@@ -51,7 +51,7 @@ class ServerService : Service() {
         }
         launching = true
         setStatus("正在准备")
-        emitLog("准备国际版基岩服务器，端口 UDP $port")
+        emitLog("准备国际版基岩服务器，端口 TCP + UDP $port")
 
         try {
             val prepared = ServerInstaller.prepare(
@@ -72,10 +72,10 @@ class ServerService : Service() {
                 "-Xmx" + safeHeap + "M",
                 "-XX:+UseG1GC",
                 "-Dfile.encoding=UTF-8",
-                "-Djava.io.tmpdir=\${cacheDir.absolutePath}",
+                "-Djava.io.tmpdir=" + cacheDir.absolutePath,
                 "--add-opens=java.base/java.lang=ALL-UNNAMED",
                 "--add-opens=java.base/java.io=ALL-UNNAMED",
-                "-Dlibdatachannel.native.datachannel-java.path=\${dataChannelNative.absolutePath}",
+                "-Dlibdatachannel.native.datachannel-java.path=" + dataChannelNative.absolutePath,
                 "-jar",
                 prepared.serverJar.absolutePath,
                 "--skip-setup",
@@ -92,7 +92,7 @@ class ServerService : Service() {
             processInput = process.outputStream.bufferedWriter(Charsets.UTF_8)
             acquireWakeLock()
             setStatus("服务端启动中")
-            emitLog("PowerNukkitX 已启动，正在等待 Bedrock/RakNet 端口响应")
+            emitLog("PowerNukkitX 已启动，正在等待 NetherNet TCP / UDP 端口响应")
 
             Thread({
                 try {
