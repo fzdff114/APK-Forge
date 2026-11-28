@@ -116,7 +116,10 @@ class ServerService : Service() {
             .putInt(KEY_PORT, serverPort)
             .putInt(KEY_HEAP_MB, serverHeapMb)
             .putBoolean(KEY_DESIRED_RUNNING, true)
-            .apply()
+            .commit()
+        if (!saved) {
+            emitLog("警告：服务器启动配置未能写入磁盘，系统重建服务时可能无法恢复上次配置")
+        }
     }
 
     private fun savedPort(): Int =
@@ -193,7 +196,6 @@ class ServerService : Service() {
             val process = builder.start()
             serverProcess = process
             processInput = process.outputStream.bufferedWriter(Charsets.UTF_8)
-            restartAttempts = 0
             setStatus("服务器进程已启动，正在验证 TCP/UDP 端口")
             updateNotification("正在启动 · TCP/UDP " + port)
             emitLog("PowerNukkitX 已启动；等待 NetherNet TCP 信令和 UDP 媒体响应")
@@ -339,6 +341,13 @@ class ServerService : Service() {
 
     private fun sendCommand(command: String) {
         if (command.isBlank()) return
+        if (command.trim().equals("stop", ignoreCase = true)) {
+            stopping = true
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putBoolean(KEY_DESIRED_RUNNING, false)
+                .commit()
+            cancelScheduledRestart()
+        }
         val process = serverProcess
         val writer = processInput
         if (process == null || writer == null || !process.isAlive) {

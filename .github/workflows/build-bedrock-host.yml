@@ -11,38 +11,40 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - name: Checkout BedrockHost
         uses: actions/checkout@v4
 
-      - name: Checkout pinned libdatachannel source
-        uses: actions/checkout@v4
+      # Reuse the Android ARM64 libdatachannel JNI binary from the last successful
+      # native build. That artifact was built from the pinned OpenCollab source
+      # commit 0eb42beb7f7b17e8b383ea848a52d1c2da0c8e7c.
+      - name: Download validated Android ARM64 native library bootstrap APK
+        uses: actions/download-artifact@v4
         with:
-          repository: opencollab-incubator/libdatachannel-java
-          ref: 0eb42beb7f7b17e8b383ea848a52d1c2da0c8e7c
-          path: third-party/libdatachannel-java
-          submodules: recursive
-          fetch-depth: 0
+          name: BedrockHost-arm64-debug
+          path: native-bootstrap
+          repository: fzdff114/APK-Forge
+          run-id: 46181177361
+          github-token: ${{ github.token }}
 
-      - name: Patch Android pthread compatibility
-        working-directory: third-party/libdatachannel-java
+      - name: Extract Android ARM64 JNI library
         shell: bash
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          source = Path("jni/src/init.cpp")
-          content = source.read_text()
-          old = "#if defined(__linux__) && !defined(__GLIBC__)"
-          new = "#if defined(__linux__) && !defined(__GLIBC__) && !defined(__ANDROID__)"
-          assert old in content, "Expected musl-only pthread block not found"
-          source.write_text(content.replace(old, new))
-          PY
-          grep -n "MIN_THREAD_STACK_SIZE\\|__ANDROID__" jni/src/init.cpp
+          set -euo pipefail
+          BOOTSTRAP_APK="native-bootstrap/app-debug.apk"
+          test -s "$BOOTSTRAP_APK"
+          DEST="projects/BedrockHost/app/src/main/jniLibs/arm64-v8a"
+          mkdir -p "$DEST"
+          unzip -p "$BOOTSTRAP_APK" "lib/arm64-v8a/libdatachannel-java.so" > "$DEST/libdatachannel-java.so"
+          test -s "$DEST/libdatachannel-java.so"
+          file "$DEST/libdatachannel-java.so"
+          sha256sum "$DEST/libdatachannel-java.so"
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -60,27 +62,6 @@ jobs:
         with:
           packages: "platforms;android-35 build-tools;35.0.0"
 
-      - name: Build Android ARM64 libdatachannel AAR
-        working-directory: third-party/libdatachannel-java
-        run: |
-          chmod +x gradlew
-          ./gradlew --no-daemon --max-workers=2 \
-            -Plibdatachannel.targets=android-arm64-v8a \
-            :libdatachannel-java-android:jar
-
-      - name: Extract Android ARM64 JNI library
-        shell: bash
-        run: |
-          set -euo pipefail
-          AAR="$(find third-party/libdatachannel-java/android/build/libs -maxdepth 1 -type f -name '*.aar' | head -n 1)"
-          test -n "$AAR"
-          DEST="projects/BedrockHost/app/src/main/jniLibs/arm64-v8a"
-          mkdir -p "$DEST"
-          unzip -p "$AAR" "jni/arm64-v8a/libdatachannel-java.so" > "$DEST/libdatachannel-java.so"
-          test -s "$DEST/libdatachannel-java.so"
-          file "$DEST/libdatachannel-java.so"
-          sha256sum "$DEST/libdatachannel-java.so"
-
       - name: Build debug APK
         working-directory: projects/BedrockHost
         run: gradle --no-daemon assembleDebug
@@ -91,4 +72,4 @@ jobs:
           name: BedrockHost-arm64-debug
           path: projects/BedrockHost/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 90
