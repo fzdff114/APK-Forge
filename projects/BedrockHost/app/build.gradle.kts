@@ -40,7 +40,3 @@ android {
         }
     }
 }
-
-dependencies {
-    implementation("dev.opencollab:libdatachannel-java-android:0.24.6.0-20261023.142230-9")
-}

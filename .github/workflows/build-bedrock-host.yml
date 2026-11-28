@@ -1,4 +1,5 @@
 name: Build BedrockHost APK
+
 on:
   workflow_dispatch:
   push:
@@ -7,29 +8,68 @@ on:
     paths:
       - "projects/BedrockHost/**"
       - ".github/workflows/build-bedrock-host.yml"
+
 permissions:
   contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout BedrockHost
+        uses: actions/checkout@v4
+
+      - name: Checkout pinned libdatachannel source
+        uses: actions/checkout@v4
+        with:
+          repository: opencollab-incubator/libdatachannel-java
+          ref: 0eb42beb7f7b17e8b383ea848a52d1c2da0c8e7c
+          path: third-party/libdatachannel-java
+          submodules: recursive
+          fetch-depth: 0
+
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
           packages: "platforms;android-35 build-tools;35.0.0"
+
+      - name: Build Android ARM64 libdatachannel AAR
+        working-directory: third-party/libdatachannel-java
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --max-workers=2 \
+            -Plibdatachannel.targets=android-arm64-v8a \
+            :libdatachannel-java-android:jar
+
+      - name: Extract Android ARM64 JNI library
+        shell: bash
+        run: |
+          set -euo pipefail
+          AAR="$(find third-party/libdatachannel-java/android/build/libs -maxdepth 1 -type f -name '*.aar' | head -n 1)"
+          test -n "$AAR"
+          DEST="projects/BedrockHost/app/src/main/jniLibs/arm64-v8a"
+          mkdir -p "$DEST"
+          unzip -p "$AAR" "jni/arm64-v8a/libdatachannel-java.so" > "$DEST/libdatachannel-java.so"
+          test -s "$DEST/libdatachannel-java.so"
+          file "$DEST/libdatachannel-java.so"
+          sha256sum "$DEST/libdatachannel-java.so"
+
       - name: Build debug APK
         working-directory: projects/BedrockHost
         run: gradle --no-daemon assembleDebug
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
