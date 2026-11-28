@@ -61,15 +61,27 @@ class ServerService : Service() {
                 onProgress = { name, percent -> emitLog("[$name] $percent%") }
             )
             checkJavaRuntime(prepared.javaBin, prepared.javaHome, prepared.serverDir)
-            val safeHeap = heapMb.coerceIn(512, 2048)
+            val safeHeap = heapMb.coerceIn(1024, 3072)
+            val dataChannelNative = java.io.File(applicationInfo.nativeLibraryDir, "libdatachannel-java.so")
+            if (!dataChannelNative.isFile) {
+                throw IllegalStateException("APK 内缺少 Android ARM64 NetherNet 原生库")
+            }
             val builder = ProcessBuilder(
                 prepared.javaBin.absolutePath,
-                "-Xms256M",
+                "-Xms512M",
                 "-Xmx" + safeHeap + "M",
                 "-XX:+UseG1GC",
                 "-Dfile.encoding=UTF-8",
+                "-Djava.io.tmpdir=\${cacheDir.absolutePath}",
+                "--add-opens=java.base/java.lang=ALL-UNNAMED",
+                "--add-opens=java.base/java.io=ALL-UNNAMED",
+                "-Dlibdatachannel.native.datachannel-java.path=\${dataChannelNative.absolutePath}",
                 "-jar",
-                prepared.serverJar.absolutePath
+                prepared.serverJar.absolutePath,
+                "--skip-setup",
+                "--accept-license",
+                "--language",
+                "eng"
             )
             builder.directory(prepared.serverDir)
             builder.redirectErrorStream(true)
@@ -151,7 +163,8 @@ class ServerService : Service() {
             java.io.File(javaHome, "lib/jli").absolutePath
         )
         val existing = environment["LD_LIBRARY_PATH"].orEmpty()
-        environment["LD_LIBRARY_PATH"] = (libraryPaths + existing).filter { it.isNotBlank() }.joinToString(":")
+        environment["LD_LIBRARY_PATH"] = (libraryPaths + applicationInfo.nativeLibraryDir + existing)
+            .filter { it.isNotBlank() }.joinToString(":")
         environment["PATH"] = java.io.File(javaHome, "bin").absolutePath + ":" + environment["PATH"].orEmpty()
     }
 

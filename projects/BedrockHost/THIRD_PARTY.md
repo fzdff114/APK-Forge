@@ -1,8 +1,9 @@
-# Third-party components
+# Third-party components and runtime downloads
 
-This application downloads but does not bundle the following components:
+The application includes or downloads these components:
 
-- PowerNukkitX 3.0.6 from its GitHub release. The installer validates the release size and SHA-256.
-- Java 21 ARM64 runtime from EdgeCubePackage-JRE. The installer validates the published archive size and SHA-256.
+- PowerNukkitX 3.0.6 server JAR, downloaded from its official GitHub release and verified against the published SHA-256.
+- Java 21 ARM64 runtime package from EdgeCubePackage-JRE, downloaded on first launch and verified against the published archive size and SHA-256.
+- Android ARM64 libdatachannel JNI package from OpenCollab, included as an Android AAR dependency so PNX NetherNet loads an Android-compatible native library rather than a desktop Linux build.
 
-The app itself contains only Android management code and no Minecraft client assets.
+PowerNukkitX is LGPL-3.0. The libdatachannel Java binding is MPL-2.0 and the native libdatachannel component is MPL-2.0. Refer to the upstream repositories for their complete notices and source.

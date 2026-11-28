@@ -92,7 +92,7 @@ class MainActivity : Activity() {
         root.addView(title)
 
         val subtitle = TextView(this).apply {
-            text = "Android 本机国际版 Bedrock Server · PowerNukkitX 3.0.6"
+            text = "Android 国际版 Bedrock 服务端 · NetherNet"
             textSize = 13f
             setTextColor(Color.rgb(94, 105, 124))
             setPadding(0, dp(5), 0, dp(14))
@@ -119,7 +119,7 @@ class MainActivity : Activity() {
         statusCard.addView(addressView)
         root.addView(statusCard, marginParams(top = 4, bottom = 14))
 
-        addLabel(root, "服务端端口（UDP）")
+        addLabel(root, "服务端端口（TCP + UDP）")
         portInput = EditText(this).apply {
             setSingleLine(true)
             inputType = InputType.TYPE_CLASS_NUMBER
@@ -130,11 +130,11 @@ class MainActivity : Activity() {
         }
         root.addView(portInput, LinearLayout.LayoutParams(-1, dp(48)))
 
-        addLabel(root, "Java 最大内存（MB）")
+        addLabel(root, "Java 最大内存（MB，建议 2048）")
         heapInput = EditText(this).apply {
             setSingleLine(true)
             inputType = InputType.TYPE_CLASS_NUMBER
-            setText("1024")
+            setText("2048")
             textSize = 16f
             setPadding(dp(12), 0, dp(12), 0)
             background = rounded("#FFFFFF", 10)
@@ -143,7 +143,7 @@ class MainActivity : Activity() {
 
         root.addView(makeButton("初始化并启动国际版服务器") { startServer() }, marginParams(top = 14, bottom = 6))
         root.addView(makeButton("停止服务器") { sendAction(ServerService.ACTION_STOP) }, marginParams(bottom = 6))
-        root.addView(makeButton("检测本机 UDP / RakNet 端口") { testPort() }, marginParams(bottom = 14))
+        root.addView(makeButton("检测本机 NetherNet TCP / UDP 端口") { testPort() }, marginParams(bottom = 14))
 
         addLabel(root, "控制台命令")
         commandInput = EditText(this).apply {
@@ -187,8 +187,8 @@ class MainActivity : Activity() {
             appendLog("端口必须在 1–65535 之间")
             return
         }
-        if (heap == null || heap !in 512..2048) {
-            appendLog("内存请设置为 512–2048 MB")
+        if (heap == null || heap !in 1024..3072) {
+            appendLog("内存请设置为 1024–3072 MB")
             return
         }
         val intent = Intent(this, ServerService::class.java)
@@ -204,15 +204,16 @@ class MainActivity : Activity() {
 
     private fun testPort() {
         val port = portInput.text.toString().toIntOrNull() ?: 19132
-        appendLog("正在向 127.0.0.1:$port 发送 RakNet Unconnected Ping…")
+        appendLog("正在检测 127.0.0.1:$port 的 NetherNet TCP 信令与 UDP STUN 媒体端口…")
         Thread {
-            val result = BedrockProbe.ping("127.0.0.1", port)
+            val result = NetherNetProbe.check("127.0.0.1", port)
             runOnUiThread {
-                if (result != null) {
-                    appendLog("端口检测通过：$result（UDP $port）")
-                    statusView.text = "状态：本机 RakNet 端口响应正常"
+                appendLog("TCP 信令端口：" + (if (result.tcp) "正常" else "未响应"))
+                appendLog("UDP STUN 媒体端口：" + (if (result.udp) "正常" else "未响应"))
+                if (result.tcp && result.udp) {
+                    statusView.text = "状态：NetherNet TCP + UDP 端口响应正常"
                 } else {
-                    appendLog("尚未收到 RakNet Pong。确认服务端已启动，并检查日志中的端口绑定错误。")
+                    appendLog("端口检测未全部通过，请检查服务端启动日志和 pnx.yml 配置。")
                 }
             }
         }.start()
@@ -238,7 +239,8 @@ class MainActivity : Activity() {
         addressView.text = if (addresses.isEmpty()) {
             "连接地址：启动后检查手机 Wi-Fi / 局域网地址"
         } else {
-            "手机局域网地址：" + addresses.joinToString("、") + "\nBedrock 端口：19132 / UDP"
+            "手机局域网地址：" + addresses.joinToString("、") + "\nBedrock 端口：" +
+                portInput.text.toString().ifBlank { "19132" } + " / TCP + UDP"
         }
     }
 

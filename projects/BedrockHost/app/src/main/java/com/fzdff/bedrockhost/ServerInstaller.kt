@@ -1,6 +1,7 @@
 package com.fzdff.bedrockhost
 
 import android.content.Context
+import android.os.Build
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -41,6 +42,9 @@ object ServerInstaller {
         onLog: (String) -> Unit,
         onProgress: (String, Int) -> Unit
     ): PreparedServer {
+        require(Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a") {
+            "当前服务端运行时只支持 arm64-v8a 手机"
+        }
         require(port in 1..65535) { "端口范围必须为 1–65535" }
         val root = File(context.filesDir, "bedrockhost")
         val serverDir = File(root, "server").apply { mkdirs() }
@@ -250,57 +254,88 @@ object ServerInstaller {
     }
 
     private fun configureServer(serverDir: File, port: Int) {
-        val properties = File(serverDir, "server.properties")
-        val values = linkedMapOf(
-            "motd" to "BedrockHost International",
-            "server-port" to port.toString(),
-            "server-ip" to "0.0.0.0",
-            "max-players" to "10",
-            "view-distance" to "8",
-            "level-name" to "world",
-            "gamemode" to "0",
-            "difficulty" to "1",
-            "xbox-auth" to "on",
-            "enable-query" to "on",
-            "enable-rcon" to "off",
-            "auto-save" to "on",
-            "network-encryption" to "on"
-        )
-        val lines = if (properties.isFile) properties.readLines().toMutableList() else mutableListOf()
-        values.forEach { (key, value) ->
-            val index = lines.indexOfFirst { it.substringBefore('=').trim() == key }
-            val line = "$key=$value"
-            if (index >= 0) lines[index] = line else lines.add(line)
-        }
-        properties.writeText(lines.joinToString("\n") + "\n")
-
-        // Newer PowerNukkitX builds keep the effective port and Xbox auth in pnx.yml.
-        // Patch only known scalar keys inside the existing settings section.
         val pnx = File(serverDir, "pnx.yml")
-        if (pnx.isFile) {
-            val yaml = pnx.readLines().toMutableList()
-            var inSettings = false
-            for (index in yaml.indices) {
-                val line = yaml[index]
-                if (line.trim() == "settings:") {
-                    inSettings = true
-                    continue
-                }
-                if (inSettings && line.isNotBlank() && !line.first().isWhitespace()) {
-                    inSettings = false
-                }
-                if (!inSettings) continue
-                val match = Regex("^(\\s*)(port|ip|xboxAuth):.*$").matchEntire(line) ?: continue
-                val key = match.groupValues[2]
-                val value = when (key) {
-                    "port" -> port.toString()
-                    "ip" -> "\"0.0.0.0\""
-                    "xboxAuth" -> "true"
-                    else -> continue
-                }
-                yaml[index] = match.groupValues[1] + key + ": " + value
+        val lines = if (pnx.isFile) pnx.readLines().toMutableList() else mutableListOf<String>()
+
+        patchYamlScalar(lines, listOf("settings"), "port", port.toString())
+        patchYamlScalar(lines, listOf("settings"), "ip", "\"0.0.0.0\"")
+        patchYamlScalar(lines, listOf("settings"), "xboxAuth", "true")
+
+        // Disable Query so it does not occupy the listener UDP socket.
+        // NetherNet then uses TCP signalling and UDP ICE media on the same
+        // numeric port, as expected by current Bedrock clients.
+        patchYamlScalar(lines, listOf("network-settings"), "enableQuery", "false")
+        patchYamlScalar(lines, listOf("network-settings", "nethernet"), "signalingMode", "builtin")
+        patchYamlScalar(lines, listOf("network-settings", "nethernet"), "udpPort", "0")
+
+        pnx.writeText(lines.joinToString("\n") + "\n")
+    }
+
+    private fun patchYamlScalar(
+        lines: MutableList<String>,
+        parentPath: List<String>,
+        key: String,
+        value: String
+    ) {
+        // Ensure every parent section exists; absent fields retain PNX defaults.
+        var prefix = emptyList<String>()
+        for (section in parentPath) {
+            val fullPath = prefix + section
+            if (findYamlSection(lines, fullPath) < 0) {
+                if (lines.isNotEmpty() && lines.last().isNotBlank()) lines.add("")
+                lines.add(" ".repeat(prefix.size * 2) + section + ":")
             }
-            pnx.writeText(yaml.joinToString("\n") + "\n")
+            prefix = fullPath
+        }
+
+        val sectionIndex = findYamlSection(lines, parentPath)
+        if (sectionIndex < 0) throw IOException("无法创建 PNX 配置节：" + parentPath.joinToString("."))
+
+        val sectionIndent = (parentPath.size - 1) * 2
+        val expectedIndent = sectionIndent + 2
+        val scalarRegex = Regex("^(\\\\s*)" + Regex.escape(key) + "\\\\s*:.*$")
+        var targetIndex = -1
+        var insertIndex = sectionIndex + 1
+
+        while (insertIndex < lines.size) {
+            val line = lines[insertIndex]
+            if (line.isNotBlank() && !line.trimStart().startsWith("#")) {
+                val indent = line.takeWhile { it == ' ' }.length
+                if (indent <= sectionIndent) break
+                if (indent == expectedIndent && scalarRegex.matches(line)) {
+                    targetIndex = insertIndex
+                    break
+                }
+            }
+            insertIndex++
+        }
+
+        val newLine = " ".repeat(expectedIndent) + key + ": " + value
+        if (targetIndex >= 0) {
+            lines[targetIndex] = newLine
+        } else {
+            lines.add(insertIndex, newLine)
         }
     }
+
+    private fun findYamlSection(lines: List<String>, path: List<String>): Int {
+        val stack = mutableListOf<Pair<Int, String>>()
+        val regex = Regex("^(\\\\s*)([A-Za-z0-9_-]+):\\\\s*(.*)$")
+        for (index in lines.indices) {
+            val line = lines[index]
+            if (line.isBlank() || line.trimStart().startsWith("#")) continue
+            val match = regex.matchEntire(line) ?: continue
+            val indent = match.groupValues[1].length
+            val name = match.groupValues[2]
+            val value = match.groupValues[3]
+            while (stack.isNotEmpty() && stack.last().first >= indent) stack.removeAt(stack.lastIndex)
+            val parent = stack.map { it.second }
+            if (parent == path.dropLast(1) && name == path.last() && value.isBlank()) {
+                return index
+            }
+            if (value.isBlank()) stack.add(indent to name)
+        }
+        return -1
+    }
+
 }

@@ -3,43 +3,57 @@ package com.fzdff.bedrockhost
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.net.Socket
 import java.nio.ByteBuffer
 import java.security.SecureRandom
 
-/**
- * Bedrock uses RakNet over UDP. A valid Unconnected Pong is stronger evidence
- * than simply opening a UDP socket on the requested port.
- */
-object BedrockProbe {
-    private val magic = byteArrayOf(
-        0x00, 0xff.toByte(), 0xff.toByte(), 0x00,
-        0xfe.toByte(), 0xfe.toByte(), 0xfe.toByte(), 0xfe.toByte(),
-        0xfd.toByte(), 0xfd.toByte(), 0xfd.toByte(), 0xfd.toByte(),
-        0x12, 0x34, 0x56, 0x78
-    )
+data class NetherNetPortResult(val tcp: Boolean, val udp: Boolean)
 
-    fun ping(host: String, port: Int, timeoutMs: Int = 1800): String? {
-        if (port !in 1..65535) return null
-        return runCatching {
-            val payload = ByteBuffer.allocate(33)
-            payload.put(0x01)
-            payload.putLong(System.currentTimeMillis())
-            payload.put(magic)
-            payload.putLong(SecureRandom().nextLong())
+/**
+ * Tests the two transports used by NetherNet:
+ * TCP signalling and UDP ICE/STUN media on the same numeric port.
+ */
+object NetherNetProbe {
+    fun check(host: String, port: Int, timeoutMs: Int = 1800): NetherNetPortResult {
+        if (port !in 1..65535) return NetherNetPortResult(false, false)
+        val address = InetAddress.getByName(host)
+
+        val tcpOk = runCatching {
+            Socket().use { socket ->
+                socket.connect(java.net.InetSocketAddress(address, port), timeoutMs)
+                socket.isConnected && !socket.isClosed
+            }
+        }.getOrDefault(false)
+
+        val udpOk = runCatching {
+            val transaction = ByteArray(12).also { SecureRandom().nextBytes(it) }
+            val request = ByteBuffer.allocate(20)
+                .putShort(0x0001)             // STUN Binding Request
+                .putShort(0x0000)             // no attributes
+                .putInt(0x2112A442)           // STUN magic cookie
+                .put(transaction)
+                .array()
 
             DatagramSocket().use { socket ->
                 socket.soTimeout = timeoutMs
-                val target = InetAddress.getByName(host)
-                socket.send(DatagramPacket(payload.array(), payload.array().size, target, port))
-                val response = ByteArray(2048)
+                socket.send(DatagramPacket(request, request.size, address, port))
+                val response = ByteArray(512)
                 val packet = DatagramPacket(response, response.size)
                 socket.receive(packet)
-                if (packet.length >= 35 && (packet.data[0].toInt() and 0xff) == 0x1c) {
-                    "RakNet Pong 已收到"
-                } else {
-                    null
-                }
+                if (packet.length < 20) return@use false
+                val buffer = ByteBuffer.wrap(packet.data, packet.offset, packet.length)
+                val messageType = buffer.short.toInt() and 0xffff
+                val declaredLength = buffer.short.toInt() and 0xffff
+                val cookie = buffer.int
+                val returnedTransaction = ByteArray(12)
+                buffer.get(returnedTransaction)
+                messageType == 0x0101 &&
+                    declaredLength <= packet.length - 20 &&
+                    cookie == 0x2112A442 &&
+                    transaction.contentEquals(returnedTransaction)
             }
-        }.getOrNull()
+        }.getOrDefault(false)
+
+        return NetherNetPortResult(tcpOk, udpOk)
     }
 }
