@@ -112,7 +112,7 @@ class ServerService : Service() {
     }
 
     private fun persistLaunchSettings() {
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+        val saved = getSharedPreferences(PREFS, MODE_PRIVATE).edit()
             .putInt(KEY_PORT, serverPort)
             .putInt(KEY_HEAP_MB, serverHeapMb)
             .putBoolean(KEY_DESIRED_RUNNING, true)
