@@ -10,7 +10,10 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
@@ -19,6 +22,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import java.net.Inet4Address
 import java.net.NetworkInterface
 
@@ -195,6 +199,16 @@ class MainActivity : Activity() {
             bottomMargin = dp(18)
         })
 
+        root.addView(actionButton("设置后台保活 / 解除电池优化", Color.rgb(30, 45, 62), Color.rgb(199, 218, 241)) {
+            requestBackgroundRuntime()
+        }, LinearLayout.LayoutParams(-1, dp(44)).apply {
+            bottomMargin = dp(6)
+        })
+        root.addView(label("保持前台服务通知常驻；建议允许忽略电池优化。关闭管理界面不会停止服务器。", 10.5f, secondaryColor, false).apply {
+            setPadding(dp(2), 0, dp(2), dp(16))
+            setLineSpacing(dp(2).toFloat(), 1f)
+        })
+
         root.addView(sectionTitle("控制台", "发送游戏管理命令"), margin(bottom = 9))
         val commandRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -298,6 +312,32 @@ class MainActivity : Activity() {
                 }
             }
         }.start()
+    }
+
+    private fun requestBackgroundRuntime() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            Toast.makeText(this, "当前 Android 版本不需要此设置", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val powerManager = getSystemService(POWER_SERVICE) as PowerManager
+        if (powerManager.isIgnoringBatteryOptimizations(packageName)) {
+            Toast.makeText(this, "已允许应用忽略电池优化", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        try {
+            val request = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                data = Uri.parse("package:" + packageName)
+            }
+            startActivity(request)
+        } catch (_: Exception) {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }.onFailure {
+                Toast.makeText(this, "请在系统电池设置中将本应用设为不限制", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     private fun updateAddresses() {

@@ -257,13 +257,13 @@ object ServerInstaller {
         val pnx = File(serverDir, "pnx.yml")
         val lines = if (pnx.isFile) pnx.readLines().toMutableList() else mutableListOf<String>()
 
+        // PNX base listener and Xbox authentication.
         patchYamlScalar(lines, listOf("settings"), "port", port.toString())
         patchYamlScalar(lines, listOf("settings"), "ip", "\"0.0.0.0\"")
         patchYamlScalar(lines, listOf("settings"), "xboxAuth", "true")
 
-        // Disable Query so it does not occupy the listener UDP socket.
-        // NetherNet then uses TCP signalling and UDP ICE media on the same
-        // numeric port, as expected by current Bedrock clients.
+        // Bind NetherNet signalling and media to the same TCP/UDP port.
+        // Query is disabled because its UDP socket would conflict with the media listener.
         patchYamlScalar(lines, listOf("network-settings"), "enableQuery", "false")
         patchYamlScalar(lines, listOf("network-settings", "nethernet"), "signalingMode", "builtin")
         patchYamlScalar(lines, listOf("network-settings", "nethernet"), "udpPort", "0")
@@ -277,7 +277,6 @@ object ServerInstaller {
         key: String,
         value: String
     ) {
-        // Ensure every parent section exists; absent fields retain PNX defaults.
         var prefix = emptyList<String>()
         for (section in parentPath) {
             val fullPath = prefix + section
@@ -289,11 +288,12 @@ object ServerInstaller {
         }
 
         val sectionIndex = findYamlSection(lines, parentPath)
-        if (sectionIndex < 0) throw IOException("无法创建 PNX 配置节：" + parentPath.joinToString("."))
+        if (sectionIndex < 0) {
+            throw IOException("无法创建 PNX 配置节：" + parentPath.joinToString("."))
+        }
 
-        val sectionIndent = (parentPath.size - 1) * 2
-        val expectedIndent = sectionIndent + 2
-        val scalarRegex = Regex("^(\\\\s*)" + Regex.escape(key) + "\\\\s*:.*$")
+        val parentIndent = (parentPath.size - 1) * 2
+        val childIndent = parentIndent + 2
         var targetIndex = -1
         var insertIndex = sectionIndex + 1
 
@@ -301,8 +301,8 @@ object ServerInstaller {
             val line = lines[insertIndex]
             if (line.isNotBlank() && !line.trimStart().startsWith("#")) {
                 val indent = line.takeWhile { it == ' ' }.length
-                if (indent <= sectionIndent) break
-                if (indent == expectedIndent && scalarRegex.matches(line)) {
+                if (indent <= parentIndent) break
+                if (indent == childIndent && line.trimStart().startsWith(key + ":")) {
                     targetIndex = insertIndex
                     break
                 }
@@ -310,7 +310,7 @@ object ServerInstaller {
             insertIndex++
         }
 
-        val newLine = " ".repeat(expectedIndent) + key + ": " + value
+        val newLine = " ".repeat(childIndent) + key + ": " + value
         if (targetIndex >= 0) {
             lines[targetIndex] = newLine
         } else {
@@ -320,20 +320,30 @@ object ServerInstaller {
 
     private fun findYamlSection(lines: List<String>, path: List<String>): Int {
         val stack = mutableListOf<Pair<Int, String>>()
-        val regex = Regex("^(\\\\s*)([A-Za-z0-9_-]+):\\\\s*(.*)$")
+
         for (index in lines.indices) {
             val line = lines[index]
             if (line.isBlank() || line.trimStart().startsWith("#")) continue
-            val match = regex.matchEntire(line) ?: continue
-            val indent = match.groupValues[1].length
-            val name = match.groupValues[2]
-            val value = match.groupValues[3]
-            while (stack.isNotEmpty() && stack.last().first >= indent) stack.removeAt(stack.lastIndex)
+
+            val indent = line.takeWhile { it == ' ' }.length
+            val trimmed = line.trim()
+            val colon = trimmed.indexOf(':')
+            if (colon <= 0) continue
+
+            val name = trimmed.substring(0, colon).trim()
+            val value = trimmed.substring(colon + 1).trim()
+
+            while (stack.isNotEmpty() && stack.last().first >= indent) {
+                stack.removeAt(stack.lastIndex)
+            }
+
             val parent = stack.map { it.second }
-            if (parent == path.dropLast(1) && name == path.last() && value.isBlank()) {
+            if (parent == path.dropLast(1) && name == path.last() && value.isEmpty()) {
                 return index
             }
-            if (value.isBlank()) stack.add(indent to name)
+            if (value.isEmpty()) {
+                stack.add(indent to name)
+            }
         }
         return -1
     }
